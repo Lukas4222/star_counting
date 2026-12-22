@@ -6,13 +6,22 @@
 #include <sys/types.h>
 #include "shm.c"
 #include "bmp.c"
+#include "prozessing.c"
+#include "msqueue.c"
 #include <sys/wait.h>
 
-static void working(int nr, shm_buffers_t *buf)
+static void working(int nr, shm_buffers_t *buf, msqueue_t *q)
 {
-    (void)buf;
     printf("Worker %d: %d gestartet\n", nr, (int)getpid());
     fflush(stdout);
+
+    task_t task;
+    while (msq_pop(q, &task) == 1) {
+        if (task.type == TASK_GRAYSCALE) {
+            gray_range(buf, task.y_start, task.y_end);
+        }
+    }
+
     _exit(0);
 }
 
@@ -24,6 +33,7 @@ int main(void)
 
     const char *in_path = "heic1509a.bmp";
     const char *out_path = "out.bmp";
+    const char *out_gray = "out_grey.bmp";
 
     bmp_min_t bmp = {0};
     if (bmp_read_header(in_path, &bmp) != 0) {
@@ -43,22 +53,47 @@ int main(void)
         exit(1);
     }
 
+    msqueue_t *q = msq_create();
+    if (!q) {
+        shm_destroy_buffers(&buf);
+        exit(1);
+    }
+
     pid_t workers[kerne];
     for (int worker = 0; worker < kerne; worker++)
     {
         workers[worker] = fork();
-        if (workers[worker] <0)
+        if (workers[worker] < 0)
         {
+            msq_finish(q, worker);
+            for (int prev = 0; prev < worker; prev++) {
+                waitpid(workers[prev], NULL, 0);
+            }
+            msq_destroy(q);
             shm_destroy_buffers(&buf);
             perror("fork failed");
             exit(1);
         }
         else if (workers[worker] == 0)
         {
-            working(worker, &buf);
+            working(worker, &buf, q);
         }
     }
 
+    const size_t chunk_height = 32;
+    for (size_t y = 0; y < buf.height; y += chunk_height) {
+        size_t y_end = y + chunk_height;
+        if (y_end > buf.height) {
+            y_end = buf.height;
+        }
+        task_t t = { .type = TASK_GRAYSCALE, .y_start = y, .y_end = y_end };
+        if (msq_push(q, t) != 0) {
+            perror("msq_push failed");
+            break;
+        }
+    }
+
+    msq_finish(q, kerne);
 
     for (int worker = 0; worker < kerne; worker++)
     {
@@ -75,10 +110,15 @@ int main(void)
                worker, (unsigned)buf.gray.data[worker]);
     }
 
-    if (bmp_write_file(in_path, out_path, &bmp, buf.rgb.data) != 0) {
+    if (bmp_write_file(out_path, &bmp, &buf.rgb, 3) != 0) {
         perror("bmp-write failed");
     }
 
+    if (bmp_write_file(out_gray, &bmp, &buf.gray, 1) != 0) {
+        perror("bmp-write gray failed");
+    }
+
+    msq_destroy(q);
     shm_destroy_buffers(&buf);
     return 0;
 }
