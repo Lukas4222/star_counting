@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include "shm.c"
+#include "bmp.c"
 #include <sys/wait.h>
 
 static void working(int nr, shm_buffers_t *buf)
@@ -21,14 +22,24 @@ int main(void)
     if (kerne < 1)
         kerne = 1;
 
-    const size_t test_width = 640;
-    const size_t test_height = 480;
-    const size_t test_stride = ((test_width * 3u) + 3u) & ~3u;
-    const size_t test_pixel_bytes = test_stride * test_height;
+    const char *in_path = "heic1509a.bmp";
+    const char *out_path = "out.bmp";
+
+    bmp_min_t bmp = {0};
+    if (bmp_read_header(in_path, &bmp) != 0) {
+        perror("bmp-header read failed");
+        exit(1);
+    }
 
     shm_buffers_t buf = {0};
-    if (shm_init_buffers(&buf, test_width, test_height, test_pixel_bytes) != 0) {
+    if (shm_init_buffers(&buf, (size_t)bmp.width, (size_t)bmp.height, bmp.pixel_bytes) != 0) {
         perror("shm_inits faild");
+        exit(1);
+    }
+
+    if (bmp_read_pixels(in_path, &bmp, buf.rgb.data) != 0) {
+        shm_destroy_buffers(&buf);
+        perror("bmp-pixel read failed");
         exit(1);
     }
 
@@ -62,6 +73,10 @@ int main(void)
         printf("Parent sieht rgb[%d]=%u, gray[%d]=%u\n",
                worker, (unsigned)buf.rgb.data[worker],
                worker, (unsigned)buf.gray.data[worker]);
+    }
+
+    if (bmp_write_file(in_path, out_path, &bmp, buf.rgb.data) != 0) {
+        perror("bmp-write failed");
     }
 
     shm_destroy_buffers(&buf);
