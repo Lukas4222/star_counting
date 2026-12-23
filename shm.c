@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <sys/mman.h>
 
 
@@ -14,6 +15,9 @@ typedef struct {
     size_t height;
     shm_image_t rgb;
     shm_image_t gray;
+    shm_image_t gauss;
+    shm_image_t highpass;
+    shm_image_t red;
 } shm_buffers_t;
 
 
@@ -59,9 +63,32 @@ static int shm_init_buffers(shm_buffers_t *buf, size_t width, size_t height, siz
         return -1;
     }
 
-    size_t gray_stride = (width + 3u) & ~3u; // vielfaches von 4 aufrunden
+    size_t gray_stride = width;
+    if (gray_stride % 4u != 0) gray_stride += 4u - (gray_stride % 4u);
     size_t gray_bytes = gray_stride * height;
+
     if (shm_image_init(&buf->gray, gray_bytes) != 0) {
+        shm_image_destroy(&buf->rgb);
+        return -1;
+    }
+
+    if (shm_image_init(&buf->gauss, gray_bytes) != 0) {
+        shm_image_destroy(&buf->gray);
+        shm_image_destroy(&buf->rgb);
+        return -1;
+    }
+
+    if (shm_image_init(&buf->highpass, gray_bytes) != 0) {
+        shm_image_destroy(&buf->gauss);
+        shm_image_destroy(&buf->gray);
+        shm_image_destroy(&buf->rgb);
+        return -1;
+    }
+
+    if (shm_image_init(&buf->red, pixel_bytes) != 0) {
+        shm_image_destroy(&buf->highpass);
+        shm_image_destroy(&buf->gauss);
+        shm_image_destroy(&buf->gray);
         shm_image_destroy(&buf->rgb);
         return -1;
     }
@@ -73,6 +100,9 @@ static void shm_destroy_buffers(shm_buffers_t *buf) {
     if (buf == NULL) {
         return;
     }
+    shm_image_destroy(&buf->red);
+    shm_image_destroy(&buf->highpass);
+    shm_image_destroy(&buf->gauss);
     shm_image_destroy(&buf->gray);
     shm_image_destroy(&buf->rgb);
     buf->width = 0;

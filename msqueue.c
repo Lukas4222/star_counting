@@ -10,7 +10,10 @@
 typedef enum {
     TASK_NONE = 0,
     TASK_GRAYSCALE = 1,
-    TASK_DONE = 2
+    TASK_BLUR_H = 2,
+    TASK_BLUR_V = 3,
+    TASK_SUB_GAUSS = 4,
+    TASK_DONE = 99
 } task_type_t;
 
 typedef struct {
@@ -46,6 +49,7 @@ static msqueue_t *msq_create(void)
     msqueue_t *q = calloc(1, sizeof(*q));
     if (!q) {
         perror("calloc");
+        msgctl(msqid, IPC_RMID, NULL);
         return NULL;
     }
     q->msqid = msqid;
