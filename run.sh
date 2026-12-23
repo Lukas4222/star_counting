@@ -1,0 +1,1 @@
+gcc -Wall -Wextra -O2 main.c -o main -pthread -lm && time ./main
